@@ -370,7 +370,25 @@ def prepare_restore_components(runner, source_kernel, work, manifest, identity):
     return {RESTORE_KERNEL_PATH: output, "BuildManifest.plist": custom_path}, audit
 
 
+def repair_hfs(image):
+    """Make the HFS catalog consistent after xpwn's hfsplus deleted a directory (macOS only)."""
+    attached = subprocess.run(["hdiutil", "attach", "-nomount", "-imagekey", "diskimage-class=CRawDiskImage", str(image)],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if attached.returncode or not attached.stdout.startswith("/dev/"):
+        raise ImageError("Could not attach the system filesystem for repair")
+    device = attached.stdout.split()[0]
+    try:
+        subprocess.run(["fsck_hfs", "-fy", device], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        clean = subprocess.run(["fsck_hfs", "-fn", device], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    finally:
+        subprocess.run(["hdiutil", "detach", device], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if clean.returncode:
+        raise ImageError("System filesystem is inconsistent after repair")
+
+
 def prepare(args):
+    if getattr(args, "remove_setup", False) and sys.platform != "darwin":
+        raise ImageError("--remove-setup needs macOS (hdiutil and fsck_hfs) to repair the system filesystem")
     with ram_workspace(getattr(args, 'memory', False), args.work) as scratch:
         return prepare_image(args, scratch)
 
@@ -430,6 +448,11 @@ def prepare_image(args, scratch):
     for path in ("usr/local/share/lik-aio", "Applications/Zebra.app", "usr/bin/procyon"):
         if "No such file or directory" not in runner.run("hfsplus", root, "ls", path):
             raise ImageError("Installer staging path already exists in the source IPSW: " + path)
+    if getattr(args, "remove_setup", False):
+        # A device with a dead baseband can never finish Setup's activation step.
+        runner.run("hfsplus", root, "rmall", "Applications/Setup.app")
+        if "No such file or directory" not in runner.run("hfsplus", root, "ls", "Applications/Setup.app"):
+            raise ImageError("Setup.app could not be removed from the system filesystem")
     # Preserve the existing +160 MiB policy for the bootstrap and untether.
     new_mb = (old_size + MIB - 1) // MIB + 160
     with Progress("Preparing system filesystem", 2, "steps") as progress:
@@ -442,6 +465,8 @@ def prepare_image(args, scratch):
     check = work / "check-file"
     with Progress("Verifying staged installer files", sum(bool(v) for v in stage_entries.values()), "steps") as progress:
         verify_staging(runner, root, stage_entries, check, progress)
+    if getattr(args, "remove_setup", False):
+        repair_hfs(root)
     with Progress("Preparing restore ramdisk", 6, "steps") as progress:
         runner.run("xpwntool", components["RestoreRamDisk"], ramdisk)
         old_ramdisk_size,_=hfs_size(ramdisk)
@@ -507,7 +532,8 @@ def prepare_image(args, scratch):
     rewrite_zip(source, output, replacements)
     output_sha = digest(output, label="Calculating final IPSW checksum")
     replacement_sha = digest_files(replacements, "Recording component checksums")
-    state.update(phase="image-prepared", recipe=IMAGE_RECIPE, output_sha256=output_sha, system_partition_mb=new_mb,
+    state.update(phase="image-prepared", recipe=IMAGE_RECIPE, update_baseband=not args.no_baseband,
+                 setup_removed=getattr(args, "remove_setup", False), output_sha256=output_sha, system_partition_mb=new_mb,
                  restore_zero_fill=zero_audit,
                  asr_patch=asr_audit, restore_kernel_patch=kernel_audit, replacements=replacement_sha,
                  boot_artifacts={name: digest(work / name) for name in
@@ -523,6 +549,7 @@ def main():
     for name in ("ipsw", "output", "work", "stage", "tools", "product", "board", "version", "build"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--no-baseband", action="store_true")
+    parser.add_argument("--remove-setup", action="store_true", help="Remove Setup.app, for a device with a dead baseband that cannot activate (macOS only)")
     parser.add_argument("--memory", action="store_true", help="Use RAM for uncompressed system images")
     args = parser.parse_args()
     try:

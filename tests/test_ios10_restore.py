@@ -19,6 +19,7 @@ print() { printf '%s\n' "$*"; }
 input() { printf 'INPUT:%s\n' "$*"; }
 error() { printf 'ERROR:%s\n' "$*"; exit 1; }
 sleep() { :; }
+ios10_boot_restore_ibec() { :; } # Covered by test_ios10_boot_ibec.py
 ios10_session_dir="$PWD/session"
 mkdir "$ios10_session_dir"
 ios10_python=python3

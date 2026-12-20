@@ -202,6 +202,35 @@ ios10_enter_pwned_ibss() {
     ios10_verify_recovery
 }
 
+# idevicerestore prepends the APTicket to iBEC when it starts from DFU, and the
+# device then never leaves DFU. Boot the same verified iBSS/iBEC directly, so
+# idevicerestore starts from Recovery and sends the ticket as its own command.
+# Nothing is written to the device here: both images run from RAM.
+ios10_boot_restore_ibec() {
+    local ibec="$ios10_session_dir/iBEC.restore.img3"
+    local attempt current=
+    ios10_session verify-boot || return 1
+    ios10_session extract-ibec "$ibec" || return 1
+    log "Sending iBSS..."
+    $irecovery -f "$ios10_session_dir/image/iBSS.restore.img3" || { warn "Could not send iBSS. Restore has not started."; return 1; }
+    sleep 3
+    log "Sending iBEC..."
+    $irecovery -f "$ibec" || { warn "Could not send iBEC. Restore has not started."; return 1; }
+    log "Waiting for device in Recovery mode..."
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        sleep 1
+        current="$($irecovery -q 2>/dev/null | grep -w "MODE" | cut -c 7-)"
+        [[ $current == Recovery ]] && break
+    done
+    if [[ $current != Recovery ]]; then
+        warn "iBEC did not start (device mode: ${current:-not detected}). Restore has not started and nothing was erased."
+        print "* Hold TOP and HOME for about 15 seconds to exit DFU, then re-enter DFU and retry."
+        return 1
+    fi
+    device_mode=Recovery
+    ios10_verify_recovery || return 1
+    log "iBEC is running. Device is in Recovery mode."
+}
 
 ios10_after_jumpstart() {
     log "Temporary boot files sent. Wait for the device to finish booting."
@@ -233,6 +262,7 @@ ios10_restore_session() {
     ios10_session check-space --workdir "$PWD" || return 1
     ios10_session verify-image || return 1
     ios10_enter_pwned_ibss || return 1
+    ios10_boot_restore_ibec || return 1
     ios10_session restore-start || return 1
     # The restorer must return its real exit code; text printed afterward must
     # never turn a failure into a successful restore or installer continuation.

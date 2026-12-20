@@ -29,6 +29,10 @@ The iOS 10 jailbreak integration supports **Latest iOS 10.3.4 (14G61)**. The opt
 
 **Do not enter pwnDFU manually through Useful Utilities for this custom restore: that route does not work with this flow.** If pwnDFU fails after IPSW creation, relaunch the script, return through the same Restore/Downgrade menu, select **Reuse IPSW**, and follow that flow's DFU instructions. A compatible image can be reused without rebuilding it.
 
+### Device with a dead baseband
+
+A device whose baseband no longer responds cannot activate, so it stays at Setup's activation step. `resources/ios10/prepare.py` can build an image for it with `--no-baseband --remove-setup`: the restore skips the baseband update and the device boots straight to the Home Screen. It stays unactivated, so calls, mobile data and Apple services that need activation do not work. This does not remove an iCloud Activation Lock. `--remove-setup` is macOS only, is not offered in the menu, and has been tested on one iPhone5,4.
+
 ## Changes from official Legacy iOS Kit
 
 - Added the iOS 10.3.4 untethered jailbreak restore option using Socket assets, Zebra, and Procyon.

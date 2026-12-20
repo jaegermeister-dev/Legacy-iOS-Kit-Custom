@@ -159,6 +159,20 @@ class Session:
         if digest(self.directory / "payload_jumpstart") != self.data["assets_sha256"]["payload_jumpstart"]:
             raise ImageError("Jump-start payload checksum mismatch")
 
+    def extract_restore_ibec(self, output):
+        """Copy the patched iBEC out of the verified image; reused sessions keep only the iBSS."""
+        record = Path(self.data["preparation"])
+        if digest(record) != self.data["preparation_sha256"]:
+            raise ImageError("Image preparation record changed")
+        info = json.loads(record.read_text())
+        name = info["components"]["iBEC"]["path"]
+        output = Path(output)
+        with zipfile.ZipFile(self.data["image"]) as archive:
+            output.write_bytes(archive.read(name))
+        if digest(output) != info["replacements"][name]:
+            output.unlink()
+            raise ImageError("Restore iBEC checksum mismatch")
+
     def restore_result(self, code):
         success='restore-complete-boot-unverified' if self.data.get('installer')=='restore-allinone' else 'awaiting-jumpstart'
         self.transition(success if code == 0 else "restore-failed", restorer_exit_code=code)
@@ -455,6 +469,8 @@ def main():
     normal = sub.add_parser("bind-normal")
     normal.add_argument("identity_file")
     sub.add_parser("verify-boot")
+    ibec = sub.add_parser("extract-ibec")
+    ibec.add_argument("output")
     observation = sub.add_parser("first-boot")
     observation.add_argument("observation", choices=["setup-screen", "apple-logo", "black-screen", "recovery", "other"])
     cont = sub.add_parser("continue")
@@ -482,6 +498,8 @@ def main():
         s.bind_normal_identity(Path(a.identity_file).read_bytes())
     elif a.action == "verify-boot":
         s.verify_boot_artifacts()
+    elif a.action == "extract-ibec":
+        s.extract_restore_ibec(a.output)
     elif a.action == "first-boot":
         if s.data["phase"] not in ("awaiting-jumpstart", "restore-complete-boot-unverified"):
             raise ImageError("No completed restore is awaiting a first-boot observation")
